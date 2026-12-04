@@ -33,6 +33,8 @@ Meetup's public "find events" page only **server-renders the first ~13 events** 
 
 So this job genuinely needs a browser, and ZenRows Browser gives me one without running a headless Chrome fleet. The scraper connects with Playwright over CDP, scrolls each UK area until Meetup says there's nothing left (`hasNextPage: false`), and reads the events out of the JSON responses the page receives. That's sturdier than parsing the DOM, and it gets me the venue, group, timezone and RSVP count for free.
 
+**Couldn't you just run Playwright yourself?** For one city on a laptop, probably. I didn't test it, and Meetup's public page isn't bot-protected the way G2 is. What ZenRows Browser adds is the hosting: the same code runs from CI or a server without me installing or patching Chrome, it scales to parallel sessions with one API key, and when a target does start blocking, the escalation to ZenRows Fetch is already wired in. I think that's the honest pitch for this kind of job: hosted browsers when you need them, not unblocking for its own sake.
+
 Anything that doesn't need a browser doesn't get one. Luma's pages answer plain HTTP, so Luma costs nothing. If a plain request ever comes back bot-blocked (401, 403 or a challenge page), it escalates to ZenRows Fetch with UK residential proxies, and the run summary counts every escalation and what it cost.
 
 ## Quickstart (under 5 minutes)
