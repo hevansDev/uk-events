@@ -17,7 +17,7 @@ uv run uk-events
 - How the areas ended: 24 reached Meetup's own end-of-list, 7 stalled, and 2 hit the roughly 3-minute Browser session cap.
 - Norwich failed inside ZenRows Browser with `ERR_CERT_AUTHORITY_INVALID`.
 
-**For comparison:** plain HTTP gets 13 events per area, so a 40-area run can't top about 520 before de-duplication. Luma, over plain HTTP, gets added in a separate run (see "What went wrong").
+**For comparison:** plain HTTP gets 13 events per area, so a 40-area run can't top about 520 before de-duplication. Luma isn't in these numbers. It works over plain HTTP (a test run of the London feed plus ten calendars returned 39 upcoming UK events in 4 seconds), but after my earlier burst Luma kept rate-limiting this machine, and backing off politely made a full pass over the ~770 calendars impractical on the day. So I've shipped Meetup only.
 
 ## Why it needs ZenRows
 
