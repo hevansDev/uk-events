@@ -100,8 +100,8 @@ On the Free plan, ZenRows Browser and `js_instructions` (scroll and click) are b
 5. **Apollo `__ref` cycles.** Following event → group → event references looped forever until I tracked visited nodes.
 6. **Browser sessions close after about 3 minutes.** London's longest run ended with `TargetClosedError`. Events captured before that are kept, and the area is marked `session_closed`.
 7. **Luma rate-limited this machine for hours** after a few hundred quick calendar requests. Hence the backoff and the circuit breaker.
-9. **Norwich wouldn't load in ZenRows Browser** (`net::ERR_CERT_AUTHORITY_INVALID` on Meetup's own page). It's the only area that failed outright, and I haven't reproduced it yet.
 8. **`X-Request-Cost` has no unit.** It's the request's price in USD at your plan's rate, and nothing in the response tells you that.
+9. **Norwich wouldn't load in ZenRows Browser** (`net::ERR_CERT_AUTHORITY_INVALID` on Meetup's own page). It's the only area that failed outright, and I haven't reproduced it yet.
 
 ## What I'd do next
 - **Run it nightly with a diff:** "new UK events since yesterday", posted somewhere useful.
