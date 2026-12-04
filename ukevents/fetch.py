@@ -27,6 +27,8 @@ HEADERS = {"User-Agent": UA, "Accept-Language": "en-GB,en;q=0.9",
 BLOCK_STATUS = {401, 403, 407}          # bot blocks: escalate to ZenRows
 RATE_LIMIT_STATUS = {429, 503}           # slow down: back off, retry plain
 MAX_BACKOFFS = 4
+TRIP_AFTER = 5                           # consecutive give-ups before we stop asking
+ACCOUNT_URL = "https://api.zenrows.com/v1/subscriptions/self/details"
 BLOCK_MARKERS = ("Just a moment", "cf-chl", "captcha", "Access denied", "Pardon Our Interruption")
 ZENROWS_URL = "https://api.zenrows.com/v1/"
 
@@ -39,6 +41,7 @@ class FetchStats:
     failed: int = 0
     zenrows_usd: float = 0.0              # X-Request-Cost is the request's price in USD
     rate_limited: int = 0
+    tripped: bool = False                 # site kept rate-limiting us, so we stopped
     backoff_seconds: float = 0.0
     escalation_reasons: dict[str, int] = field(default_factory=dict)
 
@@ -53,6 +56,7 @@ class Fetcher:
         self.force = force_zenrows
         self.stats = FetchStats()
         self.cool_until = 0.0                 # shared pause after a 429, across all workers
+        self.consecutive_giveups = 0
 
     async def close(self) -> None:
         await self.client.aclose()
@@ -75,7 +79,11 @@ class Fetcher:
         `expect` is a string the real page always contains (e.g. "__NEXT_DATA__").
         A 200 without it is treated as blocked, which catches soft blocks.
         """
+        if self.stats.tripped:
+            return None
         async with self.sem:
+            if self.stats.tripped:
+                return None
             await asyncio.sleep(self.delay * (0.5 + random.random()))
             reason = "forced"
             if not self.force:
@@ -84,8 +92,14 @@ class Fetcher:
                     if r.status_code == 404:
                         return None
                     if r.status_code in RATE_LIMIT_STATUS:
-                        self.stats.failed += 1      # still rate limited after backing off: give up
+                        # Still rate limited after backing off: give up on this URL, and stop
+                        # the whole source if it keeps happening.
+                        self.stats.failed += 1
+                        self.consecutive_giveups += 1
+                        if self.consecutive_giveups >= TRIP_AFTER:
+                            self.stats.tripped = True
                         return None
+                    self.consecutive_giveups = 0
                     reason = self._blocked(r, expect)
                     if reason is None:
                         self.stats.plain_ok += 1
@@ -128,4 +142,16 @@ class Fetcher:
         except httpx.HTTPError:
             pass
         self.stats.failed += 1
+        return None
+
+
+def zenrows_credits_used(key: str | None = None) -> float | None:
+    """Credits used so far this billing period, from the ZenRows account endpoint."""
+    key = key or os.environ.get("ZENROWS_API_KEY")
+    if not key:
+        return None
+    try:
+        r = httpx.get(ACCOUNT_URL, headers={"X-API-Key": key}, timeout=20)
+        return float(r.json()["usage_credits"])
+    except Exception:
         return None

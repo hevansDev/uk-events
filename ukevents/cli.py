@@ -34,9 +34,19 @@ def luma_calendars(limit: int | None) -> list[str]:
     return slugs[:limit] if limit else slugs
 
 
-def write(events, out: Path) -> None:
+def write(events, out: Path, sources: list[str]) -> list[dict]:
+    """Write events-<source>.jsonl for each source run, then rebuild the combined
+    events.jsonl / events.csv from every per-source file in the folder. Re-running one
+    source refreshes it without throwing away the other."""
     out.mkdir(parents=True, exist_ok=True)
-    rows = sorted((e.to_dict() for e in events), key=lambda r: r["starts_at"] or "")
+    for src in sources:
+        with (out / f"events-{src}.jsonl").open("w") as f:
+            for e in events:
+                if e.platform == src:
+                    f.write(json.dumps(e.to_dict(), ensure_ascii=False) + "\n")
+    rows = [json.loads(line) for part in sorted(out.glob("events-*.jsonl"))
+            for line in part.read_text().splitlines() if line.strip()]
+    rows.sort(key=lambda r: r["starts_at"] or "")
     with (out / "events.jsonl").open("w") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
@@ -44,6 +54,7 @@ def write(events, out: Path) -> None:
         w = csv.DictWriter(f, fieldnames=list(rows[0]) if rows else ["event_id"])
         w.writeheader()
         w.writerows(rows)
+    return rows
 
 
 def dedupe(events):
@@ -67,7 +78,8 @@ async def run(args) -> dict:
             else:
                 print(f"Meetup: scrolling {len(cities)} UK areas in ZenRows Browser")
                 raw, bstats = await meetup.scrape_browser(cities, max_scrolls=args.max_scrolls,
-                                                          sessions=args.sessions)
+                                                          sessions=args.sessions,
+                                                          budget_credits=args.budget_credits)
                 summary["zenrows_browser"] = bstats
             got = meetup.uk_upcoming(dedupe(raw))
             print(f"  meetup {len(got)} upcoming UK events (from {len(raw)} seen)")
@@ -76,26 +88,31 @@ async def run(args) -> dict:
             cals = luma_calendars(args.luma_calendars)
             print(f"Luma: London discover page + {len(cals)} community calendars (plain HTTP)")
             got = await luma.scrape(f, cals)
-            print(f"  luma {len(got)} upcoming UK events")
+            note = "  (stopped early: Luma kept rate-limiting, try again later)" if f.stats.tripped else ""
+            print(f"  luma {len(got)} upcoming UK events{note}")
             events += got
     finally:
         await f.close()
 
     events = dedupe(events)
-    write(events, Path(args.out))
+    ran = [x for x in ("meetup", "luma") if x in args.sources]
+    rows = write(events, Path(args.out), ran)
     s = f.stats
     summary.update({
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "seconds": round(time.time() - t0, 1),
-        "events": len(events),
-        "by_platform": dict(Counter(e.platform for e in events)),
-        "in_person": sum(not e.is_online for e in events),
-        "top_cities": Counter(e.city for e in events if e.city).most_common(10),
+        "sources_run": ran,
+        "events_this_run": len(events),
+        "events": len(rows),
+        "by_platform": dict(Counter(r["platform"] for r in rows)),
+        "in_person": sum(not r["is_online"] for r in rows),
+        "top_cities": Counter(r["city"] for r in rows if r["city"]).most_common(10),
         "http": {"plain_ok": s.plain_ok, "rate_limited_429": s.rate_limited,
                  "backoff_seconds": round(s.backoff_seconds), "escalated_to_zenrows_fetch": s.escalated,
                  "zenrows_fetch_ok": s.zenrows_ok, "failed": s.failed,
                  "escalation_reasons": s.escalation_reasons,
-                 "zenrows_fetch_usd": round(s.zenrows_usd, 4)},
+                 "zenrows_fetch_usd": round(s.zenrows_usd, 4),
+                 "luma_stopped_rate_limited": s.tripped},
     })
     (Path(args.out) / "summary.json").write_text(json.dumps(summary, indent=2, default=str))
     return summary
@@ -109,6 +126,8 @@ def main() -> None:
     p.add_argument("--cities", type=int, default=0, help="first N UK areas (0 = all 40)")
     p.add_argument("--no-browser", action="store_true", help="skip ZenRows Browser (free plan)")
     p.add_argument("--max-scrolls", type=int, default=150, help="safety cap on scrolls per Meetup area")
+    p.add_argument("--budget-credits", type=float, default=0,
+                   help="stop opening Browser sessions after this many ZenRows credits (0 = no cap)")
     p.add_argument("--sessions", type=int, default=3, help="parallel ZenRows Browser sessions")
     p.add_argument("--concurrency", type=int, default=2, help="parallel plain HTTP requests")
     p.add_argument("--luma-calendars", type=int, default=0, help="first N Luma calendars (0 = all)")

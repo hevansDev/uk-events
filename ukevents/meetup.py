@@ -21,7 +21,7 @@ import os
 import re
 from collections.abc import Iterator
 
-from .fetch import Fetcher
+from .fetch import Fetcher, zenrows_credits_used
 from .models import Event, is_upcoming, norm_country
 
 FIND = "https://www.meetup.com/find/?location=gb--{slug}&source=EVENTS&distance=twentyFiveMiles"
@@ -124,16 +124,25 @@ async def scrape_ssr(f: Fetcher, cities: list[str]) -> list[Event]:
 # ── path 2: ZenRows Browser, scroll until the page stops loading events ──────
 
 async def scrape_browser(cities: list[str], max_scrolls: int = 150, sessions: int = 2,
-                         log=print) -> tuple[list[Event], dict]:
+                         budget_credits: float = 0, log=print) -> tuple[list[Event], dict]:
     from playwright.async_api import async_playwright
 
     key = os.environ["ZENROWS_API_KEY"]
     sem = asyncio.Semaphore(sessions)
-    stats = {"cities": 0, "scrolls": 0, "gql_responses": 0, "bytes_in": 0, "errors": []}
+    stats = {"cities": 0, "scrolls": 0, "gql_responses": 0, "bytes_in": 0, "errors": [],
+             "skipped_for_budget": []}
+    start_used = zenrows_credits_used(key) if budget_credits else None
 
     async def one(p, slug: str) -> list[Event]:
         async with sem:
             found: dict[str, Event] = {}
+            if start_used is not None:
+                used = (zenrows_credits_used(key) or start_used) - start_used
+                stats["credits_used"] = used
+                if used >= budget_credits:          # never surprise the person paying
+                    stats["skipped_for_budget"].append(slug)
+                    log(f"  meetup {slug:<16} skipped (budget {budget_credits:.0f} credits reached)")
+                    return []
             state = {"has_next": None}         # Meetup's own pageInfo.hasNextPage
             try:
                 browser = await p.chromium.connect_over_cdp(ZENROWS_BROWSER.format(key=key), timeout=90_000)
