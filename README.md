@@ -9,7 +9,7 @@ uv run uk-events
 # → data/events.csv, data/events.jsonl, data/summary.json
 ```
 
-__RESULTS__
+<!-- results -->
 
 ## Why ZenRows is needed
 
@@ -32,7 +32,7 @@ Everything that doesn't need a browser doesn't use one. Luma's pages answer plai
 You need [uv](https://docs.astral.sh/uv/) and a ZenRows API key. Browser needs a paid plan; see "Free plan" below.
 
 ```bash
-git clone https://github.com/<you>/uk-events && cd uk-events
+git clone https://github.com/hevansDev/uk-events && cd uk-events
 cp .env.example .env            # paste your ZENROWS_API_KEY
 uv run uk-events --cities 3     # London, Birmingham, Manchester + all Luma: about 3 minutes
 ```
