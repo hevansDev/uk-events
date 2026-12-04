@@ -1,6 +1,6 @@
 # uk-events
 
-**Every upcoming UK Meetup and Luma event, as one CSV, in one command.**
+**Every upcoming UK Meetup and Luma event, as one CSV, in one command.** (The published run below is Meetup only. Luma is supported, but it rate-limited my machine on the day.)
 
 I wanted "what's on in the UK" as data, not 40 browser tabs. This is a small rebuild of the event-collection side of [search.notanother.pizza](https://search.notanother.pizza), a community index of meetup groups and events. It's for organisers, data people and anyone building event discovery.
 
@@ -9,7 +9,7 @@ uv run uk-events
 # → data/events.csv, data/events.jsonl, data/summary.json
 ```
 
-**Latest full run (4 Dec 2026, Meetup):** **1,798 upcoming UK events** across 33 of the 40 areas.
+**Latest full run (4 Dec 2026, Meetup):** **1,798 upcoming UK events** across 33 of the 40 areas. London's numbers differ by run. A London-only run in one Browser session got 349. In the full run, three sessions ran in parallel, pages loaded more slowly, and ZenRows' roughly 3-minute session cap closed London at 206 kept events. The 161 below counts events whose venue city is literally London.
 - 1,591 in person and 207 online, with 24,522 RSVPs between them, dated 4 Dec to 3 Jan.
 - It took 12 minutes and 13,096 ZenRows credits (about $5.50 on the Build plan).
 - `--budget-credits 13000` stopped it before the last six, smallest areas.
@@ -37,7 +37,7 @@ Anything that doesn't need a browser doesn't get one. Luma's pages answer plain 
 
 ## Quickstart (under 5 minutes)
 
-You'll need [uv](https://docs.astral.sh/uv/) and a ZenRows API key. ZenRows Browser needs a paid plan; see "Free plan" below.
+**ZenRows Browser needs a paid ZenRows plan.** On the Free plan, `--no-browser` still runs, with about 13 events per area. You'll also need [uv](https://docs.astral.sh/uv/) and a ZenRows API key.
 
 ```bash
 git clone https://github.com/hevansDev/uk-events && cd uk-events
@@ -87,7 +87,7 @@ On the Free plan, ZenRows Browser and `js_instructions` (scroll and click) are b
 
 - **Public pages only, and no private APIs called directly.** Meetup's `eventSearch` 403 is a deliberate access control. I don't spoof headers or replay cookies to get past it; I use the public page the way a visitor would. robots.txt allows `/find/`.
 - **A 429 means slow down, not route around it.** When Luma started rate-limiting me, my first version escalated those requests to ZenRows proxies. That's dodging a rate limit, so I changed it. Now every worker pauses (Retry-After, or backoff of 5 s, 15 s, 45 s, 135 s), retries over plain HTTP, and stops asking Luma entirely after five give-ups in a row.
-- **A browser only where a browser is the point.** Browser time is the expensive bit, at roughly 540 credits a minute on the Build plan. Luma and the escalation path stay on plain HTTP or ZenRows Fetch, and `--budget-credits` stops a run from surprising whoever's paying.
+- **A browser only where a browser is the point.** Browser time is the expensive bit, at about 360 credits per Browser session-minute in the full run (13,096 credits across three parallel sessions in 12 minutes). Luma and the escalation path stay on plain HTTP or ZenRows Fetch, and `--budget-credits` stops a run from surprising whoever's paying.
 - **Read the network, not the DOM.** Meetup's page receives clean JSON event objects, and capturing those beats brittle CSS selectors.
 - **Stop when Meetup says stop.** My first version gave up after four scrolls with nothing new. That cut London to 88 events when the page was slow under load. Scrolling until `hasNextPage: false` gets 349.
 
