@@ -183,6 +183,8 @@ async def scrape_browser(cities: list[str], max_scrolls: int = 150, sessions: in
                     await page.mouse.wheel(0, 8000)
                     await page.wait_for_timeout(2500)
                     stats["scrolls"] += 1
+                    if stats["scrolls"] % 5 == 0:        # live progress, so long areas don't look stuck
+                        log(f"  meetup {slug:<16} {len(found):>4} events so far…")
                     if state["has_next"] is False:
                         reason = "end_of_list"
                         break
