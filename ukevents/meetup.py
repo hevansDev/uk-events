@@ -54,6 +54,21 @@ def _deref(v, refs):
     return refs.get(v["__ref"], {}) if isinstance(v, dict) and "__ref" in v else (v or {})
 
 
+def _page_info(payload) -> bool | None:
+    """Find the search result's pageInfo.hasNextPage in a gql2 response, if present."""
+    stack = [payload]
+    while stack:
+        o = stack.pop()
+        if isinstance(o, dict):
+            pi = o.get("pageInfo")
+            if isinstance(pi, dict) and "hasNextPage" in pi and "edges" in o:
+                return bool(pi["hasNextPage"])
+            stack.extend(o.values())
+        elif isinstance(o, list):
+            stack.extend(o)
+    return None
+
+
 def to_event(node: dict, refs: dict, found_via: str, method: str) -> Event:
     venue = _deref(node.get("venue"), refs)
     group = _deref(node.get("group"), refs)
@@ -108,7 +123,7 @@ async def scrape_ssr(f: Fetcher, cities: list[str]) -> list[Event]:
 
 # ── path 2: ZenRows Browser, scroll until the page stops loading events ──────
 
-async def scrape_browser(cities: list[str], max_scrolls: int = 40, sessions: int = 2,
+async def scrape_browser(cities: list[str], max_scrolls: int = 150, sessions: int = 2,
                          log=print) -> tuple[list[Event], dict]:
     from playwright.async_api import async_playwright
 
@@ -119,6 +134,7 @@ async def scrape_browser(cities: list[str], max_scrolls: int = 40, sessions: int
     async def one(p, slug: str) -> list[Event]:
         async with sem:
             found: dict[str, Event] = {}
+            state = {"has_next": None}         # Meetup's own pageInfo.hasNextPage
             try:
                 browser = await p.chromium.connect_over_cdp(ZENROWS_BROWSER.format(key=key), timeout=90_000)
                 ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
@@ -133,8 +149,14 @@ async def scrape_browser(cities: list[str], max_scrolls: int = 40, sessions: int
                         body = await resp.body()
                         stats["bytes_in"] += len(body)
                         stats["gql_responses"] += 1
-                        for e in events_from_json(json.loads(body), f"meetup:find/{slug}"):
+                        payload = json.loads(body)
+                        events = events_from_json(payload, f"meetup:find/{slug}")
+                        for e in events:
                             found[e.event_id] = e
+                        if events:
+                            info = _page_info(payload)
+                            if info is not None:
+                                state["has_next"] = info
                     except Exception:
                         pass
                 page.on("response", on_response)
@@ -143,21 +165,37 @@ async def scrape_browser(cities: list[str], max_scrolls: int = 40, sessions: int
                 for e in events_from_html(await page.content(), f"meetup:find/{slug}", "zenrows_browser"):
                     found.setdefault(e.event_id, e)
 
-                stale = 0
+                # Scroll until Meetup itself says the list has ended (hasNextPage false).
+                # A slow page just takes longer; it doesn't end the area early. The stale
+                # counter is only a safety net in case the page stops loading entirely.
+                stale, reason = 0, "max_scrolls"
                 for _ in range(max_scrolls):
                     before = len(found)
                     await page.mouse.wheel(0, 8000)
                     await page.wait_for_timeout(2500)
                     stats["scrolls"] += 1
+                    if state["has_next"] is False:
+                        reason = "end_of_list"
+                        break
                     stale = stale + 1 if len(found) == before else 0
-                    if stale >= 4:              # four scrolls with nothing new: end of the list
+                    if stale >= 12:
+                        reason = "stalled"
                         break
                 await browser.close()
                 stats["cities"] += 1
-                log(f"  meetup {slug:<16} {len(found):>4} events")
+                stats.setdefault("stop_reasons", {})[slug] = reason
+                log(f"  meetup {slug:<16} {len(found):>4} events  ({reason})")
             except Exception as exc:
-                stats["errors"].append(f"{slug}: {type(exc).__name__}: {str(exc)[:160]}")
-                log(f"  meetup {slug:<16} ERROR {type(exc).__name__}")
+                # ZenRows Browser closes sessions after a few minutes. Events captured before
+                # that are kept, so a closed session is a partial result, not a failure.
+                closed = "TargetClosed" in type(exc).__name__ or "closed" in str(exc).lower()
+                reason = "session_closed" if closed else f"error:{type(exc).__name__}"
+                stats.setdefault("stop_reasons", {})[slug] = reason
+                if closed:
+                    stats["cities"] += 1
+                else:
+                    stats["errors"].append(f"{slug}: {type(exc).__name__}: {str(exc)[:160]}")
+                log(f"  meetup {slug:<16} {len(found):>4} events  ({reason})")
             return list(found.values())
 
     async with async_playwright() as p:

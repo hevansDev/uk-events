@@ -108,7 +108,7 @@ def main() -> None:
     p.add_argument("--sources", default="meetup,luma", help="comma list: meetup,luma")
     p.add_argument("--cities", type=int, default=0, help="first N UK areas (0 = all 40)")
     p.add_argument("--no-browser", action="store_true", help="skip ZenRows Browser (free plan)")
-    p.add_argument("--max-scrolls", type=int, default=40, help="max scrolls per Meetup area")
+    p.add_argument("--max-scrolls", type=int, default=150, help="safety cap on scrolls per Meetup area")
     p.add_argument("--sessions", type=int, default=3, help="parallel ZenRows Browser sessions")
     p.add_argument("--concurrency", type=int, default=2, help="parallel plain HTTP requests")
     p.add_argument("--luma-calendars", type=int, default=0, help="first N Luma calendars (0 = all)")
