@@ -1,5 +1,9 @@
 """HTTP fetching: plain first, ZenRows only when the plain request is blocked.
 
+A 429 (rate limit) is *not* a block. It's the site asking us to slow down, so every
+worker pauses for Retry-After (or an exponential backoff) and retries plain. Routing
+around a rate limit through other IPs would be evading it, so we never do that.
+
 Most public Meetup and Luma pages answer a plain client today, so paying for every
 request would be waste. A request "escalates" to ZenRows Fetch (premium UK proxies)
 only when the plain response looks blocked. Every request is counted so the run
@@ -20,7 +24,9 @@ UA = (
 )
 HEADERS = {"User-Agent": UA, "Accept-Language": "en-GB,en;q=0.9",
            "Accept": "text/html,application/json;q=0.9,*/*;q=0.8"}
-BLOCK_STATUS = {401, 403, 407, 429, 503}
+BLOCK_STATUS = {401, 403, 407}          # bot blocks: escalate to ZenRows
+RATE_LIMIT_STATUS = {429, 503}           # slow down: back off, retry plain
+MAX_BACKOFFS = 4
 BLOCK_MARKERS = ("Just a moment", "cf-chl", "captcha", "Access denied", "Pardon Our Interruption")
 ZENROWS_URL = "https://api.zenrows.com/v1/"
 
@@ -32,11 +38,13 @@ class FetchStats:
     zenrows_ok: int = 0
     failed: int = 0
     zenrows_usd: float = 0.0              # X-Request-Cost is the request's price in USD
+    rate_limited: int = 0
+    backoff_seconds: float = 0.0
     escalation_reasons: dict[str, int] = field(default_factory=dict)
 
 
 class Fetcher:
-    def __init__(self, concurrency: int = 4, polite_delay: float = 0.4,
+    def __init__(self, concurrency: int = 2, polite_delay: float = 0.8,
                  zenrows_key: str | None = None, force_zenrows: bool = False):
         self.client = httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=30)
         self.sem = asyncio.Semaphore(concurrency)
@@ -44,6 +52,7 @@ class Fetcher:
         self.key = zenrows_key or os.environ.get("ZENROWS_API_KEY")
         self.force = force_zenrows
         self.stats = FetchStats()
+        self.cool_until = 0.0                 # shared pause after a 429, across all workers
 
     async def close(self) -> None:
         await self.client.aclose()
@@ -71,8 +80,11 @@ class Fetcher:
             reason = "forced"
             if not self.force:
                 try:
-                    r = await self.client.get(url, params=params)
+                    r = await self._polite_get(url, params)
                     if r.status_code == 404:
+                        return None
+                    if r.status_code in RATE_LIMIT_STATUS:
+                        self.stats.failed += 1      # still rate limited after backing off: give up
                         return None
                     reason = self._blocked(r, expect)
                     if reason is None:
@@ -81,6 +93,24 @@ class Fetcher:
                 except httpx.HTTPError as e:
                     reason = type(e).__name__
             return await self._zenrows(str(httpx.URL(url, params=params)), reason, expect)
+
+    async def _polite_get(self, url: str, params: dict | None) -> httpx.Response:
+        loop = asyncio.get_running_loop()
+        for attempt in range(MAX_BACKOFFS + 1):
+            wait = self.cool_until - loop.time()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            r = await self.client.get(url, params=params)
+            if r.status_code not in RATE_LIMIT_STATUS or attempt == MAX_BACKOFFS:
+                return r
+            self.stats.rate_limited += 1
+            try:
+                pause = float(r.headers.get("Retry-After", ""))
+            except ValueError:
+                pause = 5 * 3 ** attempt            # 5s, 15s, 45s, 135s
+            self.stats.backoff_seconds += pause
+            self.cool_until = max(self.cool_until, loop.time() + pause)
+        return r
 
     async def _zenrows(self, url: str, reason: str, expect: str | None) -> str | None:
         self.stats.escalation_reasons[reason] = self.stats.escalation_reasons.get(reason, 0) + 1

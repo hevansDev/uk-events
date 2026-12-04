@@ -60,12 +60,6 @@ async def run(args) -> dict:
     summary: dict = {"started_at": datetime.now(timezone.utc).isoformat(), "cities": len(cities)}
     events = []
     try:
-        if "luma" in args.sources:
-            cals = luma_calendars(args.luma_calendars)
-            print(f"Luma: London discover page + {len(cals)} community calendars (plain HTTP)")
-            got = await luma.scrape(f, cals)
-            print(f"  luma {len(got)} upcoming UK events")
-            events += got
         if "meetup" in args.sources:
             if args.no_browser:
                 print(f"Meetup: first server-rendered page for {len(cities)} UK areas (plain HTTP)")
@@ -77,6 +71,12 @@ async def run(args) -> dict:
                 summary["zenrows_browser"] = bstats
             got = meetup.uk_upcoming(dedupe(raw))
             print(f"  meetup {len(got)} upcoming UK events (from {len(raw)} seen)")
+            events += got
+        if "luma" in args.sources:
+            cals = luma_calendars(args.luma_calendars)
+            print(f"Luma: London discover page + {len(cals)} community calendars (plain HTTP)")
+            got = await luma.scrape(f, cals)
+            print(f"  luma {len(got)} upcoming UK events")
             events += got
     finally:
         await f.close()
@@ -91,7 +91,8 @@ async def run(args) -> dict:
         "by_platform": dict(Counter(e.platform for e in events)),
         "in_person": sum(not e.is_online for e in events),
         "top_cities": Counter(e.city for e in events if e.city).most_common(10),
-        "http": {"plain_ok": s.plain_ok, "escalated_to_zenrows_fetch": s.escalated,
+        "http": {"plain_ok": s.plain_ok, "rate_limited_429": s.rate_limited,
+                 "backoff_seconds": round(s.backoff_seconds), "escalated_to_zenrows_fetch": s.escalated,
                  "zenrows_fetch_ok": s.zenrows_ok, "failed": s.failed,
                  "escalation_reasons": s.escalation_reasons,
                  "zenrows_fetch_usd": round(s.zenrows_usd, 4)},
@@ -109,7 +110,7 @@ def main() -> None:
     p.add_argument("--no-browser", action="store_true", help="skip ZenRows Browser (free plan)")
     p.add_argument("--max-scrolls", type=int, default=40, help="max scrolls per Meetup area")
     p.add_argument("--sessions", type=int, default=3, help="parallel ZenRows Browser sessions")
-    p.add_argument("--concurrency", type=int, default=4, help="parallel plain HTTP requests")
+    p.add_argument("--concurrency", type=int, default=2, help="parallel plain HTTP requests")
     p.add_argument("--luma-calendars", type=int, default=0, help="first N Luma calendars (0 = all)")
     p.add_argument("--out", default="data", help="output folder")
     args = p.parse_args()
